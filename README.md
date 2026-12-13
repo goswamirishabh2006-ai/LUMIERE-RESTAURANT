@@ -76,18 +76,25 @@ stripe listen --forward-to localhost:5000/api/payment/webhook
 
 Copy the CLI's **test** signing secret (`whsec_...`) into `backend\\.env`, restart the backend, then use the website. Stripe's successful test card is `4242 4242 4242 4242` with any future expiry, any 3-digit CVC, and a valid test postal code. Stripe documents additional test cards for declines and authentication scenarios at https://docs.stripe.com/testing. Cancel the hosted Checkout page to test cancellation. The site verifies payment status with Stripe on return; the webhook independently updates MongoDB and ignores duplicate event delivery. Live mode is intentionally unsupported.
 
-## Production deployment (Vercel Full-Stack + MongoDB Atlas — ₹0/month)
+## Production deployment (Vercel + Render Free + MongoDB Atlas — ₹0/month)
 
-LUMIÈRE runs cleanly as a single-origin full-stack deployment on **Vercel** (`₹0/month`) + **MongoDB Atlas M0** (`₹0/month`):
+LUMIÈRE uses a ₹0/month split cloud architecture:
 
-- **Frontend (Vercel):** React + Vite + Tailwind CSS SPA (`dist/`) served from Vercel's global CDN.
-- **Backend API (Vercel Serverless Functions):** Express API (`api/index.js` → `backend/server.js`), serving `/api/*` on the same HTTPS origin (no Render spin-down sleep, no cross-origin cookie issues).
+- **Frontend (Vercel Free):** React + Vite + Tailwind CSS SPA (`dist/`, configured in `vercel.json`), connecting to the Render backend via `VITE_API_URL`.
+- **Backend API (Render Free Web Service):** Node.js + Express REST API (`backend/server.js`, root directory `backend`, build `npm install`, start `npm start`, health check `/api/health`). Note: Render Free sleeps after 15 minutes without inbound traffic and wakes up automatically on the next request (~30–60s cold start).
 - **Database (MongoDB Atlas M0):** Always-on persistent cloud storage in `lumiere_restaurant` via `MONGODB_URI_PRODUCTION`.
 - **Payments (Stripe Sandbox):** Hosted Stripe Checkout in Test Mode (`sk_test_...`) with server-side verification and webhooks (`/api/payment/webhook`).
 
-### Environment variables (Vercel Project Settings)
+### Environment variables
 
-- `MONGODB_URI_PRODUCTION` — MongoDB Atlas connection string (ensure network access allows cloud deployments)
+**Vercel (Frontend):**
+
+- `VITE_API_URL` — Public HTTPS URL of your Render backend (e.g. `https://lumiere-backend.onrender.com`, no trailing slash)
+
+**Render Free (Backend):**
+
+- `NODE_ENV=production`
+- `MONGODB_URI_PRODUCTION` — MongoDB Atlas connection string (ensure Atlas Network Access allows Render outbound connections)
 - `JWT_SECRET` — Random secret string of at least 32 characters
 - `CLIENT_URL` — Public HTTPS URL of your Vercel site (e.g. `https://lumiere-restaurant-liard.vercel.app`)
 - `FRONTEND_URL` — Public HTTPS URL of your Vercel site (used for Stripe Checkout success/cancel redirects)
@@ -95,7 +102,6 @@ LUMIÈRE runs cleanly as a single-origin full-stack deployment on **Vercel** (`�
 - `STRIPE_WEBHOOK_SECRET` — Optional Stripe Test Mode webhook signing secret (`whsec_...`)
 - `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` — Initial administrator credentials (seeded automatically if no admin exists yet)
 - `TAX_PERCENT=5`, `JWT_EXPIRES_IN=7d`, `BCRYPT_ROUNDS=12`
-- Leave `VITE_API_URL` unset when using same-origin `/api/*` on Vercel (only set `VITE_API_URL` if hosting the backend separately on Render or another host).
 
 ### Single-origin Node deployment (optional)
 
