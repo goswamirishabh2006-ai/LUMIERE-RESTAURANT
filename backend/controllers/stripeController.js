@@ -28,7 +28,12 @@ function safeEqual(leftValue, rightValue) {
 }
 
 function frontendUrl() {
-  const value = process.env.FRONTEND_URL || process.env.CLIENT_URL || "http://localhost:5173";
+  const vercelOrigin = process.env.VERCEL_PROJECT_PRODUCTION_URL
+    ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+    : process.env.VERCEL_URL
+      ? `https://${process.env.VERCEL_URL}`
+      : "";
+  const value = process.env.FRONTEND_URL || process.env.CLIENT_URL || vercelOrigin || "http://localhost:5173";
   let url;
   try {
     url = new URL(value);

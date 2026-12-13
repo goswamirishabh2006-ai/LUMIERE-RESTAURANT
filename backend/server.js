@@ -39,7 +39,12 @@ const isTest = process.env.NODE_ENV === "test";
 if (isProduction) app.set("trust proxy", 1);
 app.disable("x-powered-by");
 
-const allowedOrigins = [process.env.CLIENT_URL || "http://localhost:5173", process.env.FRONTEND_URL || ""]
+const allowedOrigins = [
+  process.env.CLIENT_URL || "http://localhost:5173",
+  process.env.FRONTEND_URL || "",
+  process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "",
+  process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "",
+]
   .flatMap((value) => value.split(","))
   .map((origin) => origin.trim().replace(/\/+$/, ""))
   .filter(Boolean);
@@ -161,6 +166,71 @@ if (isProduction && fs.existsSync(path.join(projectRoot, "dist", "index.html")))
 app.use(notFound);
 app.use(errorHandler);
 
+let serverReadyPromise = null;
+let serverInitialized = false;
+
+async function ensureServerReady() {
+  if (isTest) {
+    throw new Error("Refusing to initialize production server with NODE_ENV=test");
+  }
+  if ((process.env.JWT_SECRET || "").length < 32) {
+    throw new Error("JWT_SECRET must be at least 32 characters");
+  }
+
+  if (serverInitialized && mongoose.connection.readyState === 1) {
+    return;
+  }
+
+  if (serverReadyPromise) {
+    return serverReadyPromise;
+  }
+
+  serverReadyPromise = (async () => {
+    await connectDB();
+    if (!serverInitialized) {
+      const { Payment } = await import("./models/Payment.js");
+      await Promise.all([
+        Payment.updateMany({ stripePaymentIntentId: "" }, { $unset: { stripePaymentIntentId: 1 } }),
+        Payment.updateMany({ stripeCheckoutSessionId: "" }, { $unset: { stripeCheckoutSessionId: 1 } }),
+        Payment.updateMany({ razorpayOrderId: "" }, { $unset: { razorpayOrderId: 1 } }),
+        Payment.updateMany({ razorpayPaymentId: "" }, { $unset: { razorpayPaymentId: 1 } }),
+      ]);
+      const { seedSiteContent } = await import("./services/siteContentSeed.js");
+      await seedSiteContent();
+
+      const { Admin } = await import("./models/Admin.js");
+      const adminCount = await Admin.countDocuments();
+      if (isDevelopmentMemoryDB() || adminCount === 0) {
+        const { hashPassword } = await import("./utils/password.js");
+        const name = process.env.ADMIN_NAME?.trim();
+        const email = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+        const password = process.env.ADMIN_PASSWORD || "";
+        if (name && email && password.length >= 8 && password !== "change_this_secure_password") {
+          const existingAdmin = await Admin.findOne({ email });
+          if (!existingAdmin) {
+            await Admin.create({
+              name,
+              email,
+              passwordHash: await hashPassword(password),
+              role: "admin",
+            });
+          }
+        }
+      }
+      serverInitialized = true;
+    }
+  })();
+
+  try {
+    await serverReadyPromise;
+  } catch (error) {
+    serverInitialized = false;
+    throw error;
+  } finally {
+    serverReadyPromise = null;
+  }
+}
+
 async function start() {
   if (isTest) {
     logger.error("Refusing to start the HTTP server with NODE_ENV=test");
@@ -181,36 +251,7 @@ async function start() {
   });
 
   try {
-    await connectDB();
-    const { Payment } = await import("./models/Payment.js");
-    await Promise.all([
-      Payment.updateMany({ stripePaymentIntentId: "" }, { $unset: { stripePaymentIntentId: 1 } }),
-      Payment.updateMany({ stripeCheckoutSessionId: "" }, { $unset: { stripeCheckoutSessionId: 1 } }),
-      Payment.updateMany({ razorpayOrderId: "" }, { $unset: { razorpayOrderId: 1 } }),
-      Payment.updateMany({ razorpayPaymentId: "" }, { $unset: { razorpayPaymentId: 1 } }),
-    ]);
-    const { seedSiteContent } = await import("./services/siteContentSeed.js");
-    await seedSiteContent();
-
-    const { Admin } = await import("./models/Admin.js");
-    const adminCount = await Admin.countDocuments();
-    if (isDevelopmentMemoryDB() || adminCount === 0) {
-      const { hashPassword } = await import("./utils/password.js");
-      const name = process.env.ADMIN_NAME?.trim();
-      const email = process.env.ADMIN_EMAIL?.trim().toLowerCase();
-      const password = process.env.ADMIN_PASSWORD || "";
-      if (name && email && password.length >= 8 && password !== "change_this_secure_password") {
-        const existingAdmin = await Admin.findOne({ email });
-        if (!existingAdmin) {
-          await Admin.create({
-            name,
-            email,
-            passwordHash: await hashPassword(password),
-            role: "admin",
-          });
-        }
-      }
-    }
+    await ensureServerReady();
   } catch (error) {
     logger.error("Database connection failed", { message: error.message });
     server.close(() => process.exit(1));
@@ -236,4 +277,4 @@ if (process.argv[1] && path.resolve(process.argv[1]) === currentFile) {
   start();
 }
 
-export { app, start };
+export { app, ensureServerReady, start };
